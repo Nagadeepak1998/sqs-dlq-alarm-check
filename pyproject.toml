@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sqs-dlq-alarm-check"
+version = "0.1.0"
+description = "Review SQS queue inventories for DLQ and alarm readiness gaps."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Naga Deepak Appalaneni" }]
+dependencies = []
+
+[project.optional-dependencies]
+test = []
+
+[project.scripts]
+sqs-dlq-alarm-check = "sqs_dlq_alarm_check:main"
+
+[tool.setuptools]
+py-modules = ["sqs_dlq_alarm_check"]
