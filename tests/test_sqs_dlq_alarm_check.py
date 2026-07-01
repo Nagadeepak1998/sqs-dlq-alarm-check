@@ -2,7 +2,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from sqs_dlq_alarm_check import load_inventory, review_queues
+from fastapi.testclient import TestClient
+
+from sqs_dlq_alarm_api import app
+from sqs_dlq_alarm_check import build_review_report, load_inventory, render_markdown_report, review_queues
 
 
 class SqsDlqAlarmCheckTests(unittest.TestCase):
@@ -108,6 +111,42 @@ class SqsDlqAlarmCheckTests(unittest.TestCase):
                 load_inventory(Path(fixture.name))
         finally:
             fixture.close()
+
+    def test_json_report_summarizes_release_decision(self):
+        queues = load_inventory(Path("samples/risky_inventory.json"))
+
+        report = build_review_report(queues)
+
+        self.assertEqual("review", report["decision"])
+        self.assertEqual(4, report["queue_count"])
+        self.assertEqual(2, report["dlq_count"])
+        self.assertEqual(12, report["finding_count"])
+        self.assertEqual(7, report["findings_by_severity"]["HIGH"])
+        self.assertEqual(5, report["findings_by_severity"]["MEDIUM"])
+
+    def test_markdown_report_includes_operational_summary(self):
+        queues = load_inventory(Path("samples/risky_inventory.json"))
+        report = build_review_report(queues)
+
+        markdown = render_markdown_report(report)
+
+        self.assertIn("# SQS DLQ Alarm Readiness Review", markdown)
+        self.assertIn("- Decision: `review`", markdown)
+        self.assertIn("| HIGH | 7 |", markdown)
+        self.assertIn("| MEDIUM | 5 |", markdown)
+        self.assertIn("Review owners, runbooks, and paging routes", markdown)
+
+    def test_api_review_and_metrics_share_evaluator(self):
+        client = TestClient(app)
+        payload = {"queues": load_inventory(Path("samples/safe_inventory.json"))}
+
+        response = client.post("/review", json=payload)
+        metrics = client.get("/metrics")
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("pass", response.json()["decision"])
+        self.assertEqual(200, metrics.status_code)
+        self.assertIn("sqs_dlq_alarm_review_pass 1", metrics.text)
 
 
 if __name__ == "__main__":

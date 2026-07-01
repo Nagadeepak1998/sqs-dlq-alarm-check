@@ -13,6 +13,7 @@ from typing import Any
 
 PRODUCTION_ENVS = {"prod", "production"}
 DEFAULT_MAX_DLQ_ALARM_THRESHOLD = 10
+SEVERITIES = ("HIGH", "MEDIUM", "LOW")
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,13 @@ class Finding:
 
     def render(self) -> str:
         return f"[{self.severity}] {self.queue}: {self.message}"
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "severity": self.severity,
+            "queue": self.queue,
+            "message": self.message,
+        }
 
 
 def has_text(value: Any) -> bool:
@@ -158,6 +166,104 @@ def review_queues(queues: list[dict[str, Any]], max_threshold: int = DEFAULT_MAX
     return findings
 
 
+def summarize_findings(findings: list[Finding]) -> dict[str, int]:
+    counts = {severity: 0 for severity in SEVERITIES}
+    for finding in findings:
+        counts[finding.severity] = counts.get(finding.severity, 0) + 1
+    return counts
+
+
+def build_review_report(
+    queues: list[dict[str, Any]],
+    max_threshold: int = DEFAULT_MAX_DLQ_ALARM_THRESHOLD,
+) -> dict[str, Any]:
+    findings = review_queues(queues, max_threshold=max_threshold)
+    queue_count = len(queues)
+    dlq_count = sum(1 for queue in queues if is_dlq(queue))
+    findings_by_severity = summarize_findings(findings)
+    decision = "pass" if not findings else "review"
+    return {
+        "decision": decision,
+        "queue_count": queue_count,
+        "source_queue_count": queue_count - dlq_count,
+        "dlq_count": dlq_count,
+        "finding_count": len(findings),
+        "findings_by_severity": findings_by_severity,
+        "max_dlq_alarm_threshold": max_threshold,
+        "findings": [finding.as_dict() for finding in findings],
+    }
+
+
+def render_text_report(report: dict[str, Any]) -> str:
+    if report["finding_count"] == 0:
+        return "PASS: SQS DLQ alarm coverage looks ready"
+
+    lines = [f"FLAGGED: {report['finding_count']} SQS DLQ alarm issue(s) detected"]
+    for finding in report["findings"]:
+        lines.append(f"- [{finding['severity']}] {finding['queue']}: {finding['message']}")
+    return "\n".join(lines)
+
+
+def render_markdown_report(report: dict[str, Any]) -> str:
+    lines = [
+        "# SQS DLQ Alarm Readiness Review",
+        "",
+        f"- Decision: `{report['decision']}`",
+        f"- Queues reviewed: `{report['queue_count']}`",
+        f"- Source queues: `{report['source_queue_count']}`",
+        f"- Dead-letter queues: `{report['dlq_count']}`",
+        f"- Findings: `{report['finding_count']}`",
+        f"- Max DLQ alarm threshold: `{report['max_dlq_alarm_threshold']}`",
+        "",
+        "## Severity Summary",
+        "",
+        "| Severity | Count |",
+        "| --- | ---: |",
+    ]
+    for severity in SEVERITIES:
+        lines.append(f"| {severity} | {report['findings_by_severity'].get(severity, 0)} |")
+
+    lines.extend(["", "## Findings", ""])
+    if report["finding_count"] == 0:
+        lines.append("No SQS DLQ alarm readiness findings were detected.")
+    else:
+        for finding in report["findings"]:
+            lines.append(f"- **{finding['severity']}** `{finding['queue']}` - {finding['message']}")
+
+    lines.extend(
+        [
+            "",
+            "## Operational Notes",
+            "",
+            "- This report is generated from a static inventory export.",
+            "- It does not call AWS or verify live CloudWatch alarm actions.",
+            "- Review owners, runbooks, and paging routes before treating a queue path as production-ready.",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def render_metrics(report: dict[str, Any]) -> str:
+    lines = [
+        "# HELP sqs_dlq_alarm_review_queues_total Queues reviewed by the latest request.",
+        "# TYPE sqs_dlq_alarm_review_queues_total gauge",
+        f"sqs_dlq_alarm_review_queues_total {report['queue_count']}",
+        "# HELP sqs_dlq_alarm_review_findings_total Findings returned by severity.",
+        "# TYPE sqs_dlq_alarm_review_findings_total gauge",
+    ]
+    for severity in SEVERITIES:
+        count = report["findings_by_severity"].get(severity, 0)
+        lines.append(f'sqs_dlq_alarm_review_findings_total{{severity="{severity.lower()}"}} {count}')
+    lines.extend(
+        [
+            "# HELP sqs_dlq_alarm_review_pass Latest review pass flag, 1 for pass and 0 for review.",
+            "# TYPE sqs_dlq_alarm_review_pass gauge",
+            f"sqs_dlq_alarm_review_pass {1 if report['decision'] == 'pass' else 0}",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Review SQS queue inventory JSON for DLQ and alarm readiness."
@@ -169,6 +275,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_MAX_DLQ_ALARM_THRESHOLD,
         help="Highest acceptable DLQ visible-message alarm threshold",
     )
+    parser.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="Output format for stdout",
+    )
+    parser.add_argument("--output", type=Path, help="Optional path for stdout report content")
+    parser.add_argument("--report-md", type=Path, help="Optional Markdown report artifact path")
     return parser
 
 
@@ -182,15 +296,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    findings = review_queues(queues, max_threshold=args.max_dlq_alarm_threshold)
-    if not findings:
-        print("PASS: SQS DLQ alarm coverage looks ready")
-        return 0
+    report = build_review_report(queues, max_threshold=args.max_dlq_alarm_threshold)
+    output = json.dumps(report, indent=2, sort_keys=True) if args.format == "json" else render_text_report(report)
 
-    print(f"FLAGGED: {len(findings)} SQS DLQ alarm issue(s) detected")
-    for finding in findings:
-        print(f"- {finding.render()}")
-    return 1
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(output + "\n", encoding="utf-8")
+    else:
+        print(output)
+
+    if args.report_md:
+        args.report_md.parent.mkdir(parents=True, exist_ok=True)
+        args.report_md.write_text(render_markdown_report(report), encoding="utf-8")
+
+    return 0 if report["decision"] == "pass" else 1
 
 
 if __name__ == "__main__":

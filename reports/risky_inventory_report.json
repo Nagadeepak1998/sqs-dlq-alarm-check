@@ -1,0 +1,75 @@
+{
+  "decision": "review",
+  "dlq_count": 2,
+  "finding_count": 12,
+  "findings": [
+    {
+      "message": "missing DLQ visible-messages alarm",
+      "queue": "audit-dlq",
+      "severity": "HIGH"
+    },
+    {
+      "message": "production queue is missing an owner",
+      "queue": "billing-events",
+      "severity": "HIGH"
+    },
+    {
+      "message": "redrive policy points to unknown DLQ 'billing-events-missing-dlq'",
+      "queue": "billing-events",
+      "severity": "HIGH"
+    },
+    {
+      "message": "max_receive_count should be at least 3 before sending to DLQ",
+      "queue": "billing-events",
+      "severity": "MEDIUM"
+    },
+    {
+      "message": "production DLQ is missing an owner",
+      "queue": "orders-dlq",
+      "severity": "HIGH"
+    },
+    {
+      "message": "DLQ alarm threshold 25 is above 10",
+      "queue": "orders-dlq",
+      "severity": "MEDIUM"
+    },
+    {
+      "message": "DLQ alarm period should be 5 minutes or less",
+      "queue": "orders-dlq",
+      "severity": "MEDIUM"
+    },
+    {
+      "message": "DLQ alarm is missing a runbook link",
+      "queue": "orders-dlq",
+      "severity": "MEDIUM"
+    },
+    {
+      "message": "DLQ currently has 7 visible message(s)",
+      "queue": "orders-dlq",
+      "severity": "HIGH"
+    },
+    {
+      "message": "oldest DLQ message is older than 1 hour",
+      "queue": "orders-dlq",
+      "severity": "MEDIUM"
+    },
+    {
+      "message": "production queue is missing an owner",
+      "queue": "support-notifications",
+      "severity": "HIGH"
+    },
+    {
+      "message": "missing dead-letter queue redrive policy",
+      "queue": "support-notifications",
+      "severity": "HIGH"
+    }
+  ],
+  "findings_by_severity": {
+    "HIGH": 7,
+    "LOW": 0,
+    "MEDIUM": 5
+  },
+  "max_dlq_alarm_threshold": 10,
+  "queue_count": 4,
+  "source_queue_count": 2
+}
